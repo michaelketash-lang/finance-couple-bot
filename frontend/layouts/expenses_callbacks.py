@@ -185,7 +185,8 @@ def register_expenses_callbacks(app: Dash) -> None:
 
         if is_person_view:
             per_person = store.get("payer_summary", {}).get("per_person", {})
-            total_spent = float(per_person.get(split_value.capitalize(), 0.0))
+            total_spent = float(next(
+                (v for k, v in per_person.items() if k.lower() == split_value.lower()), 0.0))
         else:
             total_spent = float(df_pie["amount"].sum()) if not df_pie.empty else 0.0
         text_spent = f"₪{total_spent:,.0f}"
@@ -298,6 +299,53 @@ def register_expenses_callbacks(app: Dash) -> None:
             cards.append(card)
 
         return html.Div(cards, className="d-flex flex-wrap")
+
+    # =========================================================================
+    # FIXED EXPENSES — read-only list from the store, same split filter as the table.
+    # =========================================================================
+
+    @app.callback(
+        Output(ids.fixed_div, "children"),
+        Input(ids.split_radio, "value"),
+        Input(ids.dashboard_store, "data"),
+    )
+    def _render_fixed_expenses(split_value: str, store: dict):
+        """List the fixed monthly expenses that belong to the selected view."""
+        split_value = split_value or "shared"
+        rows = [
+            r for r in (store or {}).get("recurring", [])
+            if r.get("split") == "shared"
+            or (split_value != "shared" and r.get("payer", "").lower() == split_value.lower())
+        ]
+        if not rows:
+            return html.Div("No fixed expenses — add them in the Budget tab.",
+                            className="text-muted")
+
+        # Same rule as the table's "Your Share": half of a shared expense, all of a personal one.
+        def share(r):
+            return r["amount"] / 2 if r["split"] == "shared" else r["amount"]
+
+        show_share = split_value != "shared"
+        header = ["Name", "Category", "Payer", "Split", "Day", "Amount"] + (["Your Share"] * show_share)
+        body = [
+            html.Tr(
+                [html.Td(r["merchant"]), html.Td(r["category"]), html.Td(r["payer"]),
+                 html.Td(r["split"].capitalize()), html.Td(r["day_of_month"]),
+                 html.Td(f"₪{r['amount']:,.0f}")]
+                + ([html.Td(f"₪{share(r):,.0f}")] * show_share)
+            )
+            for r in rows
+        ]
+        total = [html.Td("Total per month", colSpan=5, className="fw-bold"),
+                 html.Td(f"₪{sum(r['amount'] for r in rows):,.0f}", className="fw-bold")]
+        if show_share:
+            total.append(html.Td(f"₪{sum(share(r) for r in rows):,.0f}", className="fw-bold"))
+
+        return dbc.Table(
+            [html.Thead(html.Tr([html.Th(h) for h in header])),
+             html.Tbody(body + [html.Tr(total)])],
+            hover=True, responsive=True, size="sm", className="mb-0",
+        )
 
     # =========================================================================
     # MOBILE SYNC — keeps mobile month dropdown in sync with desktop tabs.

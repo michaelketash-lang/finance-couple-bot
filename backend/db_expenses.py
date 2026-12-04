@@ -8,11 +8,27 @@ Handles all expense reads and writes, including personal/shared split logic,
 per-person breakdowns, monthly settlement calculations, and yearly summaries.
 """
 
+import datetime
 import os
 import sqlite3
 
 
-def add_expense(merchant: str, amount: float, payer: str, split: str, category: str) -> bool:
+def payer_names() -> tuple[str, str]:
+    """Return the two configured payer names — the only valid ``payer`` values."""
+    return os.getenv('PAYER_1', 'Michael'), os.getenv('PAYER_2', 'Ori')
+
+
+def canonical_payer(name) -> str | None:
+    """Map any spelling of a payer (``'ofri'``, ``' OFRI '``) to the configured name.
+
+    :returns: The configured name, or ``None`` if ``name`` is neither payer.
+    """
+    wanted = str(name or '').strip().lower()
+    return next((p for p in payer_names() if p.lower() == wanted), None)
+
+
+def add_expense(merchant: str, amount: float, payer: str, split: str, category: str,
+                date: str | None = None) -> bool:
     """Insert a new expense record into the database.
 
     :param merchant: Name of the merchant or payee.
@@ -20,14 +36,27 @@ def add_expense(merchant: str, amount: float, payer: str, split: str, category: 
     :param payer: Name of the person who paid.
     :param split: ``'shared'`` or ``'personal'``.
     :param category: Expense category (must match the table constraint).
+    :param date: Optional ``'YYYY-MM-DD'`` for an expense from the past; defaults to now.
     :returns: ``True`` on success, ``False`` on validation or database error.
     """
+    created_at = None
+    if date:
+        try:
+            created_at = f"{datetime.date.fromisoformat(date)} 12:00:00"
+        except (TypeError, ValueError):
+            print("❌ Validation Error: date must be YYYY-MM-DD.")
+            return False
+    # One spelling per person, or settlement sees a third payer.
+    payer = canonical_payer(payer)
+    if not payer:
+        print("❌ Validation Error: unknown payer.")
+        return False
     try:
         with sqlite3.connect('finance_bot.db') as conn:
             cursor = conn.cursor()
-            sql = '''INSERT INTO expenses (merchant, amount, payer, split, category)
-                     VALUES (?, ?, ?, ?, ?)'''
-            cursor.execute(sql, (merchant, amount, payer, split, category))
+            sql = '''INSERT INTO expenses (merchant, amount, payer, split, category, created_at)
+                     VALUES (?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))'''
+            cursor.execute(sql, (merchant, amount, payer, split, category, created_at))
             conn.commit()
             return True
     except sqlite3.IntegrityError as e:
@@ -273,9 +302,8 @@ def get_monthly_settlement(year: int, month: int) -> dict:
             return {"balanced": True, "amount": 0.0}
 
         # Ensure both payers appear even if one paid nothing this month
-        for p in [os.getenv('PAYER_1', 'Michael'), os.getenv('PAYER_2', 'Payer2')]:
-            if not any(k.lower() == p.lower() for k in payments):
-                payments[p] = 0.0
+        for p in payer_names():
+            payments.setdefault(p, 0.0)
 
         return _calculate_settlement(payments)
     except sqlite3.Error as e:
@@ -341,6 +369,10 @@ def update_expense(expense_id: int, merchant: str, amount: float, category: str,
     :param payer: Updated payer name.
     :returns: ``True`` if a row was updated, ``False`` otherwise.
     """
+    payer = canonical_payer(payer)
+    if not payer:
+        print("❌ Validation Error in update_expense: unknown payer.")
+        return False
     try:
         with sqlite3.connect('finance_bot.db') as conn:
             cursor = conn.cursor()

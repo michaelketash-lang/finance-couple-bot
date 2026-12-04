@@ -45,6 +45,7 @@ class _Ids:
     # Charts
     pie_graph: str = "expenses-category-pie"
     trends_graph: str = "expenses-monthly-trends"
+    fixed_div: str = "expenses-fixed-expenses"
     # Data & Table
     table: str = "expenses-table"
     edits_store: str = "expenses-edits-store"
@@ -245,6 +246,21 @@ def get_expenses_layout() -> dbc.Container:
                         md=6, xs=12,
                     ),
                 ],
+                className="mb-4",
+            ),
+
+            # --- ROW 4.5: FIXED MONTHLY EXPENSES (edited in the Budget tab) ---
+            dbc.Row(
+                dbc.Col(
+                    html.Div(
+                        [
+                            html.H5("Fixed Expenses", className="mb-3 fw-bold text-muted"),
+                            html.Div(id=ids.fixed_div),
+                        ],
+                        className="bg-white p-4 rounded shadow-sm",
+                    ),
+                    xs=12,
+                ),
                 className="mb-4",
             ),
 

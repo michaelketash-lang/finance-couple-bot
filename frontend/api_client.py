@@ -388,3 +388,25 @@ def export_to_sheets(year: int, month: int, split: str) -> dict:
     except Exception as e:
         print(f"Error exporting to sheets: {e}")
         return {"error": str(e)}
+
+
+def fetch_recurring() -> list:
+    """Fetches the fixed monthly expenses."""
+    try:
+        response = session.get(f"{BASE_URL}/recurring")
+        response.raise_for_status()
+        return response.json()
+    except Exception as e:
+        print(f"Error fetching fixed expenses: {e}")
+        return []
+
+
+def save_recurring(rows: list[dict]) -> bool:
+    """Replaces the full list of fixed monthly expenses."""
+    try:
+        response = session.put(f"{BASE_URL}/recurring", json={"recurring": rows})
+        response.raise_for_status()
+        return response.json().get("success", False)
+    except Exception as e:
+        print(f"Error saving fixed expenses: {e}")
+        return False

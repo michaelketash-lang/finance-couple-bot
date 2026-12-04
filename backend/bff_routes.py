@@ -24,6 +24,8 @@ from database_manager import (
     get_personal_monthly_totals,
     get_monthly_settlement,
     get_all_budgets,
+    apply_recurring,
+    get_recurring,
 )
 
 bff = Blueprint('bff', __name__)
@@ -41,6 +43,12 @@ def invalidate_cache() -> None:
     stale data from being served.
     """
     _cache.clear()
+
+
+def _log_due_fixed_expenses() -> None:
+    """Log fixed expenses that came due — there is no cron, so dashboard loads do it."""
+    if apply_recurring():
+        _cache.clear()
 
 
 # ==============================================================================================================#
@@ -62,6 +70,7 @@ def dashboard_data():
     year = int(request.args.get('year', datetime.date.today().year))
     month = int(request.args.get('month', datetime.date.today().month))
 
+    _log_due_fixed_expenses()
     cache_key = f'dashboard:{year}:{month}'
     if cache_key in _cache:
         return jsonify(_cache[cache_key])
@@ -96,6 +105,7 @@ def dashboard_data():
         'yearly_raw': yearly_raw,
         'kpis': kpis,
         'payer_summary': payer_summary,
+        'recurring': get_recurring(),
     }
 
     _cache[cache_key] = data
@@ -125,6 +135,7 @@ def budget_data():
     month = int(request.args.get('month', datetime.date.today().month))
     payer = request.args.get('payer', 'shared')
 
+    _log_due_fixed_expenses()
     cache_key = f'budget:{year}:{month}:{payer}'
     if cache_key in _cache:
         return jsonify(_cache[cache_key])

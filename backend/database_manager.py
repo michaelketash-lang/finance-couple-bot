@@ -33,7 +33,10 @@ from db_expenses import (
     update_expense,
     get_raw_yearly_expenses,
     get_yearly_summary,
+    payer_names,
+    canonical_payer,
 )
+from db_recurring import get_recurring, save_recurring, apply_recurring
 from db_budgets import (
     set_category_budget,
     set_budgets_batch,
@@ -192,6 +195,24 @@ def setup_database() -> bool:
             cursor.execute(f"ALTER TABLE {table} ADD COLUMN payer TEXT")
         except sqlite3.OperationalError:
             pass  # Column already exists
+
+    cursor.execute('''CREATE TABLE IF NOT EXISTS recurring_expenses (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    merchant TEXT NOT NULL,
+                    amount REAL NOT NULL,
+                    payer TEXT NOT NULL,
+                    split TEXT CHECK(split IN('shared', 'personal')),
+                    category TEXT CHECK(category IN ('Rent', 'Utilities', 'Groceries', 'Eating Out', 'Transport','Maintenance', 'Shopping', 'Health', 'Leisure', 'Other')),
+                    day_of_month INTEGER NOT NULL,
+                    last_applied TEXT
+                    )
+                ''')
+
+    # Migration: older rows stored whatever spelling the source sent ('michael', 'MICHAEL').
+    for name in payer_names():
+        cursor.execute(
+            "UPDATE expenses SET payer = ? WHERE lower(payer) = lower(?) AND payer != ?",
+            (name, name, name))
 
     cleanup_pending_txns(cursor=cursor)
     connection.commit()

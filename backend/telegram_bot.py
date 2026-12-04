@@ -5,76 +5,69 @@ telegram_bot.py
 
 Telegram bot UI and message handlers for the finance bot.
 
-Provides a shared/personal split decision UI sent after each detected transaction,
+Provides a shared/personal split decision UI (with a payer switch) sent after each detected transaction,
 a ``/add`` command for manual expense entry, and a callback handler that saves
 the confirmed expense to the database.
 """
 
-import os
 import uuid
-import datetime
 from telebot import types
 from ai_parser import parser_service
-from database_manager import add_expense, save_pending_txn, load_pending_txn, delete_pending_txn
+from database_manager import (
+    add_expense, save_pending_txn, load_pending_txn, delete_pending_txn,
+    cleanup_pending_txns, payer_names, canonical_payer,
+)
 from bff_routes import invalidate_cache
 
-PAYER_1 = os.getenv('PAYER_1', 'Michael')
-PAYER_2 = os.getenv('PAYER_2', 'Ori')
 
-_pending: dict = {}
+def _txn_message(txn: dict) -> str:
+    return (
+        f"💳 *New Transaction*\n\n"
+        f"🏪 *Store:* `{txn['merchant']}`\n"
+        f"💰 *Amount:* `₪{txn['amount']}`\n"
+        f"📂 *Category:* `{txn['category']}`\n"
+        f"👤 *Payer:* `{txn['payer']}`\n\n"
+        f"*Split?*"
+    )
+
+
+def _txn_markup(txn_id: str) -> types.InlineKeyboardMarkup:
+    # Only a short ID goes in the callback — Telegram caps callback data at 64 bytes.
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    markup.add(
+        types.InlineKeyboardButton("Shared 🏠", callback_data=f"shrd|{txn_id}"),
+        types.InlineKeyboardButton("Personal 👤", callback_data=f"priv|{txn_id}"),
+    )
+    markup.add(types.InlineKeyboardButton("🔄 Switch payer", callback_data=f"swap|{txn_id}"))
+    return markup
 
 
 def send_transaction_ui(bot, chat_id: str | int, merchant: str, amount: float,
                         category: str, payer: str) -> None:
     """Send an inline keyboard message asking the user to choose a split type.
 
-    Stores full transaction data in the module-level ``_pending`` dict and encodes
-    only a short unique ID in the callback payload to stay within Telegram's 64-byte limit.
+    The transaction waits in the ``pending_transactions`` table until a button is pressed.
 
     :param bot: The ``telebot.TeleBot`` instance to send the message with.
     :param chat_id: Telegram chat ID to send the message to.
     :param merchant: Merchant name extracted by the AI parser.
     :param amount: Transaction amount in ILS.
     :param category: Expense category assigned by the AI parser.
-    :param payer: Name of the person who made the transaction.
+    :param payer: Who paid. A name that is not one of the two configured payers
+                  (a Telegram first name, a card-app label) falls back to the first
+                  payer; the "Switch payer" button corrects it.
     """
-    markup = types.InlineKeyboardMarkup(row_width=2)
-
-    # Purge in-memory entries older than 24 hours (lazy cleanup)
-    cutoff = datetime.datetime.now() - datetime.timedelta(hours=24)
-    stale = [k for k, v in _pending.items() if v.get('created_at', datetime.datetime.now()) < cutoff]
-    for k in stale:
-        _pending.pop(k, None)
-
-    # Store full transaction data server-side — put only a short ID in the callback
-    # to avoid Telegram's 64-byte callback data limit and preserve full merchant names
+    cleanup_pending_txns()
     txn_id = uuid.uuid4().hex[:8]
-    txn_data = {
+    txn = {
         'merchant': str(merchant).strip(),
         'amount': float(amount),
         'category': str(category).strip(),
-        'payer': str(payer).strip(),
-        'created_at': datetime.datetime.now(),
+        'payer': canonical_payer(payer) or payer_names()[0],
     }
-    _pending[txn_id] = txn_data
-    save_pending_txn(txn_id, txn_data['merchant'], txn_data['amount'], txn_data['category'], txn_data['payer'])
-
-    cb_shared = f"shrd|{txn_id}"
-    cb_priv   = f"priv|{txn_id}"
-
-    markup.add(
-        types.InlineKeyboardButton("Shared 🏠", callback_data=cb_shared),
-        types.InlineKeyboardButton("Personal 👤", callback_data=cb_priv)
-    )
-    message_text = (
-        f"💳 *New Transaction*\n\n"
-        f"🏪 *Store:* `{merchant}`\n"
-        f"💰 *Amount:* `₪{amount}`\n"
-        f"📂 *Category:* `{category}`\n"
-        f"👤 *Payer:* `{payer}`\n\n"
-        f"*Split?*"
-    )
-    bot.send_message(chat_id, message_text, reply_markup=markup, parse_mode="Markdown")
+    save_pending_txn(txn_id, txn['merchant'], txn['amount'], txn['category'], txn['payer'])
+    bot.send_message(chat_id, _txn_message(txn), reply_markup=_txn_markup(txn_id),
+                     parse_mode="Markdown")
 
 
 def register_handlers(bot) -> None:
@@ -134,19 +127,30 @@ def register_handlers(bot) -> None:
                 return
 
             action, txn_id = data_parts
-            txn = _pending.pop(txn_id, None)
-
-            if not txn:
-                txn = load_pending_txn(txn_id)
+            txn = load_pending_txn(txn_id)
 
             if not txn:
                 bot.answer_callback_query(call.id, "This button has expired. Please re-send the transaction.")
                 return
 
-            delete_pending_txn(txn_id)
+            if action == "swap":
+                first, second = payer_names()
+                txn['payer'] = second if txn['payer'] == first else first
+                save_pending_txn(txn_id, txn['merchant'], txn['amount'], txn['category'], txn['payer'])
+                bot.edit_message_text(
+                    chat_id=call.message.chat.id,
+                    message_id=call.message.message_id,
+                    text=_txn_message(txn),
+                    reply_markup=_txn_markup(txn_id),
+                    parse_mode="Markdown"
+                )
+                bot.answer_callback_query(call.id)
+                return
+
             merchant       = txn['merchant']
             amount         = txn['amount']
-            category       = txn['category']
+            # The table rejects any category outside the list, so an off-list AI answer becomes 'Other'.
+            category       = txn['category'] if txn['category'] in parser_service.SUPPORTED_CATEGORIES else 'Other'
             original_payer = txn['payer']
             db_split = "shared" if action == "shrd" else "personal"
 
@@ -161,6 +165,8 @@ def register_handlers(bot) -> None:
             )
 
             if success:
+                # Only now is it safe to forget the pending copy.
+                delete_pending_txn(txn_id)
                 invalidate_cache()
                 print(f"[SUCCESS] Transaction saved to database.")
                 bot.edit_message_text(
@@ -171,6 +177,9 @@ def register_handlers(bot) -> None:
                 )
             else:
                 print(f"[ERROR] database_manager.add_expense returned False.")
+                # The pending copy is kept, so the same button can be pressed again.
+                bot.answer_callback_query(call.id, "Couldn't save. Please press again.", show_alert=True)
+                return
 
             bot.answer_callback_query(call.id)
         except Exception as e:

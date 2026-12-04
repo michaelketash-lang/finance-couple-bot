@@ -22,15 +22,17 @@ from datetime import datetime
 
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
-from dash import Dash, Input, Output, State, dcc, html
+from dash import Dash, Input, Output, State, ctx, dcc, html
 
 from components.cards import budget_progress_card
-from components.tables import budgets_datatable
+from components.tables import budgets_datatable, recurring_datatable
 from api_client import (
     fetch_budget_bff,
     fetch_all_budgets,
     fetch_yearly_expenses_raw,
     save_budgets_batch,
+    fetch_recurring,
+    save_recurring,
     CATEGORIES,
 )
 
@@ -50,6 +52,10 @@ class _Ids:
     save_status:      str = "budget-save-status"
     category_selector: str = "budget-category-selector"
     category_chart:   str = "budget-category-chart"
+    recurring_table:    str = "budget-recurring-table"
+    recurring_add_btn:  str = "budget-recurring-add-btn"
+    recurring_save_btn: str = "budget-recurring-save-btn"
+    recurring_status:   str = "budget-recurring-status"
 
 
 def _month_tabs_children() -> list[dbc.Tab]:
@@ -210,6 +216,53 @@ def get_budget_layout() -> dbc.Container:
                 className="mb-4",
             ),
 
+            # ── ROW 4.5: FIXED MONTHLY EXPENSES ──────────────────────────────
+            dbc.Row(
+                dbc.Col(
+                    html.Div(
+                        [
+                            html.Div(
+                                [
+                                    html.Div(
+                                        [
+                                            html.H5("Fixed Expenses",
+                                                    className="fw-bold text-muted mb-1"),
+                                            html.P(
+                                                "Logged automatically every month on the chosen day "
+                                                "(rent, subscriptions…). Edit, then click Save.",
+                                                className="text-muted mb-0",
+                                                style={"fontSize": "0.875rem"},
+                                            ),
+                                        ]
+                                    ),
+                                    html.Div(
+                                        [
+                                            html.Span(
+                                                id=ids.recurring_status,
+                                                className="me-3 fw-medium",
+                                                style={"fontSize": "0.875rem"},
+                                            ),
+                                            dbc.Button("Add Row", id=ids.recurring_add_btn,
+                                                       color="secondary", outline=True,
+                                                       size="sm", n_clicks=0, className="me-2 text-nowrap"),
+                                            dbc.Button("Save", id=ids.recurring_save_btn,
+                                                       color="success", size="sm", n_clicks=0),
+                                        ],
+                                        className="d-flex align-items-center",
+                                    ),
+                                ],
+                                className="d-flex justify-content-between align-items-start mb-3",
+                            ),
+                            recurring_datatable(ids.recurring_table, CATEGORIES,
+                                                [PAYER_1, PAYER_2]),
+                        ],
+                        className="bg-white p-4 rounded shadow-sm",
+                    ),
+                    xs=12,
+                ),
+                className="mb-4",
+            ),
+
             # ── ROW 5: YEARLY CATEGORY CHART ─────────────────────────────────
             dbc.Row(
                 dbc.Col(
@@ -325,6 +378,26 @@ def register_budget_callbacks(app: Dash) -> None:
             payer_label = "Shared" if payer == "shared" else payer
             return f"✓ Saved {len(budgets)} categories for {payer_label}"
         return "Failed to save budgets."
+
+    # ── 2.5. Fixed expenses: load on page open, add a blank row, save ────────
+    @app.callback(
+        Output(ids.recurring_table,  "data"),
+        Output(ids.recurring_status, "children"),
+        Input(ids.recurring_add_btn,  "n_clicks"),
+        Input(ids.recurring_save_btn, "n_clicks"),
+        State(ids.recurring_table,    "data"),
+    )
+    def _fixed_expenses(_add, _save, rows):
+        rows = rows or []
+        if ctx.triggered_id == ids.recurring_add_btn:
+            blank = {"merchant": "", "amount": 0, "category": "Rent",
+                     "payer": PAYER_1, "split": "shared", "day_of_month": 1}
+            return rows + [blank], ""
+        if ctx.triggered_id == ids.recurring_save_btn:
+            if not save_recurring(rows):
+                return rows, "Not saved — every row needs a name, an amount above 0 and a day 1–31."
+            return fetch_recurring(), f"✓ Saved {len(rows)} fixed expenses"
+        return fetch_recurring(), ""
 
     # ── 3. Yearly category chart ──────────────────────────────────────────────
     @app.callback(

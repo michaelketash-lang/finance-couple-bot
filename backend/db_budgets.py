@@ -122,16 +122,10 @@ def check_total_pacing(year: int, month: int) -> dict:
                 return {"status": "No Budget Set", "amount": 0.0}
 
             month_filter = f"{year:04d}-{month:02d}%"
-            cursor.execute('''
-                SELECT SUM(
-                    CASE
-                        WHEN split = 'personal' THEN amount
-                        WHEN split = 'shared' THEN amount / 2.0
-                        ELSE 0
-                    END
-                )
-                FROM expenses WHERE created_at LIKE ?
-            ''', (month_filter,))
+            # Shared spend only, in full: the budget it is compared to is the shared one.
+            cursor.execute(
+                "SELECT SUM(amount) FROM expenses WHERE split = 'shared' AND created_at LIKE ?",
+                (month_filter,))
             result = cursor.fetchone()[0]
             total_spent = round(result, 2) if result is not None else 0.0
 

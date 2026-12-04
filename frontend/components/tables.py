@@ -198,3 +198,54 @@ def budgets_datatable(
         style_data_conditional=style_data_conditional,
         **kwargs
     )
+
+
+def recurring_datatable(table_id: str, categories: list[str], payers: list[str]):
+    """Build the editable table of fixed monthly expenses (rent, subscriptions, ...).
+
+    :param table_id: The Dash component ``id`` to assign to this table.
+    :param categories: Valid category strings for the dropdown column.
+    :param payers: The two payer names for the dropdown column.
+    :returns: A configured ``dash_table.DataTable`` component.
+    """
+    def options(values):
+        return {"options": [{"label": v, "value": v} for v in values]}
+
+    return dash_table.DataTable(
+        id=table_id,
+        data=[],
+        columns=[
+            {"name": "Name", "id": "merchant"},
+            {"name": "Amount ₪", "id": "amount", "type": "numeric",
+             "format": {"specifier": ",.2f"}},
+            {"name": "Category", "id": "category", "presentation": "dropdown"},
+            {"name": "Payer", "id": "payer", "presentation": "dropdown"},
+            {"name": "Split", "id": "split", "presentation": "dropdown"},
+            {"name": "Day of month", "id": "day_of_month", "type": "numeric"},
+        ],
+        editable=True,
+        row_deletable=True,
+        dropdown={
+            "category": options(categories),
+            "payer": options(payers),
+            "split": options(["shared", "personal"]),
+        },
+        style_table={"overflowX": "auto", "borderRadius": "8px",
+                     "border": "1px solid #e2e8f0"},
+        style_cell={
+            "textAlign": "left",
+            "padding": "12px",
+            "fontFamily": "'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+            "color": "#2d3748",
+            "border": "none",
+            "borderBottom": "1px solid #e2e8f0",
+        },
+        style_header={
+            "backgroundColor": "#2c3e50",
+            "color": "white",
+            "fontWeight": "bold",
+            "textAlign": "left",
+            "padding": "12px",
+            "border": "none",
+        },
+    )

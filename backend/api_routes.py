@@ -25,6 +25,7 @@ from database_manager import (
     get_spending_per_person_per_month, get_monthly_settlement, get_personal_monthly_totals,
     update_expense_category, update_expense,
     get_investments_dashboard,
+    get_recurring, save_recurring, apply_recurring,
 )
 import gspread
 import calendar
@@ -44,7 +45,8 @@ def api_add_expense():
         amount=data['amount'],
         payer=data['payer'],
         split=data['split'],
-        category=data['category']
+        category=data['category'],
+        date=data.get('date'),
     )
     if success:
         invalidate_cache()
@@ -162,6 +164,26 @@ def api_budget_pacing():
 #                                             OTHER SERVICES                                                    #
 # ==============================================================================================================#
 
+@api.route('/recurring', methods=['GET'])
+def api_get_recurring():
+    """Returns the fixed monthly expenses (rent, subscriptions, ...)."""
+    return jsonify(get_recurring())
+
+
+@api.route('/recurring', methods=['PUT'])
+def api_save_recurring():
+    """Replaces the full list of fixed monthly expenses."""
+    rows = (request.get_json() or {}).get('recurring')
+    if not isinstance(rows, list):
+        return jsonify({"error": "recurring array is required"}), 400
+    if not save_recurring(rows):
+        return jsonify({"error": "invalid row"}), 400
+    # Anything already due is logged right away so it shows up on the next load.
+    apply_recurring()
+    invalidate_cache()
+    return jsonify({"success": True})
+
+
 @api.route('/investments', methods=['POST'])
 def api_add_investment():
     """Adds a new investment record (legacy, no pot deduction)."""
@@ -270,6 +292,11 @@ def api_generate_insight():
     token = request.args.get('token')
     if token != os.getenv('CRON_SECRET'):
         return jsonify({"error": "Unauthorized"}), 401
+
+    # This runs every 3 days from GitHub Actions, so fixed expenses get logged
+    # even in a stretch when nobody opens the dashboard.
+    if apply_recurring():
+        invalidate_cache()
 
     agent = FinancialInsightsAgent()
     agent.generate_insight()
