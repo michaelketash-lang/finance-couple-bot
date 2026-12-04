@@ -51,6 +51,14 @@ def test_expense_can_be_saved_for_a_past_date():
     assert [r["merchant"] for r in db.get_raw_monthly_expenses(2026, 5)] == ["Aroma"]
 
 
+def test_delete_expense():
+    db.add_expense("Aroma", 50, "Michael", "personal", "Eating Out", date="2026-05-13")
+    expense_id = db.get_raw_monthly_expenses(2026, 5)[0]["id"]
+    assert db.delete_expense(expense_id)
+    assert not db.delete_expense(expense_id)
+    assert expenses() == []
+
+
 def test_pacing_ignores_personal_spending():
     db.set_budgets_batch([{"category": "Groceries", "monthly_target": 1000}])
     with sqlite3.connect("finance_bot.db") as conn:

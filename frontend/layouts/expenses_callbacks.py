@@ -27,6 +27,7 @@ from api_client import (
     fetch_dashboard_data,
     fetch_budget_bff,
     update_expense,
+    delete_expense,
     export_to_sheets,
 )
 from components.cards import budget_progress_card
@@ -55,8 +56,9 @@ def register_expenses_callbacks(app: Dash) -> None:
         Output(ids.dashboard_store, "data"),
         Input(ids.year_dropdown, "value"),
         Input(ids.month_tabs, "active_tab"),
+        Input(ids.edit_status, "children"),  # refetch after an edit or delete is saved
     )
-    def _fetch_dashboard_data(selected_year: int, active_month_str: str):
+    def _fetch_dashboard_data(selected_year: int, active_month_str: str, _edit_status=None):
         """Fetch all dashboard data and write it to the store."""
         if not selected_year or not active_month_str:
             return {}
@@ -400,19 +402,33 @@ def register_expenses_callbacks(app: Dash) -> None:
     @app.callback(
         Output(ids.edit_status, "children"),
         Output(ids.reference_store, "data", allow_duplicate=True),
-        Input(ids.table, "data"),
+        # data_timestamp changes only when the user edits or removes a row — never when
+        # a callback re-fills the table — so switching views can't be mistaken for a delete.
+        Input(ids.table, "data_timestamp"),
+        State(ids.table, "data"),
         State(ids.reference_store, "data"),
-        State(ids.ids_store, "data"),
         prevent_initial_call=True,
     )
-    def _save_inline_edit(current_data: list[dict], reference_data: list[dict], row_ids: list):
+    def _save_inline_edit(_edited_at, current_data: list[dict], reference_data: list[dict]):
         """Detect a single changed row and persist it to the API.
 
         Compares ``current_data`` against ``reference_data`` to find exactly
         one changed row, then calls the update endpoint for that row only.
         """
-        if not current_data or not reference_data or not row_ids:
+        if not reference_data:
             return no_update, no_update
+        current_data = current_data or []
+
+        # The × on a row removes it from the table; delete that expense for real.
+        if len(current_data) == len(reference_data) - 1:
+            kept = {r.get("id") for r in current_data}
+            gone = [r for r in reference_data if r.get("id") not in kept]
+            if len(gone) != 1 or not gone[0].get("id"):
+                return no_update, current_data
+            if delete_expense(int(gone[0]["id"])):
+                return (f"✓ Deleted {gone[0].get('merchant', 'row')} "
+                        f"(₪{float(gone[0].get('amount') or 0):,.2f})"), current_data
+            return "Failed to delete — refresh the page and try again.", no_update
 
         if len(current_data) != len(reference_data):
             return no_update, current_data
@@ -426,7 +442,7 @@ def register_expenses_callbacks(app: Dash) -> None:
             return no_update, current_data
 
         row_index = changed_indices[0]
-        expense_id = row_ids[row_index]
+        expense_id = current_data[row_index].get("id")
 
         if not expense_id:
             return "Could not save: ID not found.", no_update

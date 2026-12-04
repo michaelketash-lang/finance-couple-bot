@@ -23,7 +23,7 @@ from database_manager import (
     get_all_budgets,
     get_raw_monthly_expenses, get_raw_yearly_expenses, get_yearly_summary,
     get_spending_per_person_per_month, get_monthly_settlement, get_personal_monthly_totals,
-    update_expense_category, update_expense,
+    update_expense_category, update_expense, delete_expense,
     get_investments_dashboard,
     get_recurring, save_recurring, apply_recurring,
 )
@@ -380,6 +380,15 @@ def api_update_expense(expense_id):
 
     success = update_expense(expense_id, merchant, amount, category, payer)
     if not success:
+        return jsonify({"error": "Expense not found"}), 404
+    invalidate_cache()
+    return jsonify({"success": True})
+
+
+@api.route('/expenses/<int:expense_id>', methods=['DELETE'])
+def api_delete_expense(expense_id):
+    """Permanently deletes a specific expense."""
+    if not delete_expense(expense_id):
         return jsonify({"error": "Expense not found"}), 404
     invalidate_cache()
     return jsonify({"success": True})

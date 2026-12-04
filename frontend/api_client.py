@@ -216,6 +216,17 @@ def update_expense(expense_id: int, merchant: str, amount: float,
         return False
 
 
+def delete_expense(expense_id: int) -> bool:
+    """Permanently deletes a single expense via DELETE /expenses/<id>."""
+    try:
+        response = session.delete(f"{BASE_URL}/expenses/{expense_id}")
+        response.raise_for_status()
+        return response.json().get("success", False)
+    except Exception as e:
+        print(f"Error deleting expense {expense_id}: {e}")
+        return False
+
+
 def fetch_spending_per_person(year: int, month: int) -> dict:
     """
     Fetches the total financial burden per person for a given month.

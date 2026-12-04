@@ -389,6 +389,19 @@ def update_expense(expense_id: int, merchant: str, amount: float, category: str,
         return False
 
 
+def delete_expense(expense_id: int) -> bool:
+    """Permanently delete one expense.
+
+    :returns: ``True`` if a row was deleted, ``False`` otherwise.
+    """
+    try:
+        with sqlite3.connect('finance_bot.db') as conn:
+            return conn.execute("DELETE FROM expenses WHERE id = ?", (expense_id,)).rowcount > 0
+    except sqlite3.Error as e:
+        print(f"❌ Database Error in delete_expense: {e}")
+        return False
+
+
 def get_raw_yearly_expenses(year: int, split: str | None = None) -> list[dict]:
     """Return all individual expense records for an entire year.
 
