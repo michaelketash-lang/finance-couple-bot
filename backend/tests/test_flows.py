@@ -136,3 +136,16 @@ def test_failed_save_keeps_the_button_alive(bot, monkeypatch):
     assert db.load_pending_txn(bot.txn_id) is not None
     bot.press(f"shrd|{bot.txn_id}")
     assert len(expenses()) == 1
+
+
+def test_telegram_webhook_answers_200_when_a_handler_fails(monkeypatch):
+    """A 500 makes Telegram re-send the update and block the ones behind it."""
+    import flask_app
+
+    def boom(_updates):
+        raise RuntimeError("query is too old")
+
+    monkeypatch.setattr(flask_app.bot, "process_new_updates", boom)
+    response = flask_app.app.test_client().post(
+        "/telegram", json={"update_id": 1}, headers={"content-type": "application/json"})
+    assert response.status_code == 200

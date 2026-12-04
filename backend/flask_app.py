@@ -15,6 +15,7 @@ initializes the Telegram bot, and defines three webhook endpoints:
 import os
 import base64
 import json
+import traceback
 import telebot
 from telebot import apihelper
 from flask import Flask, request, jsonify
@@ -185,7 +186,12 @@ def handle_telegram_updates():
     if request.headers.get('content-type') == 'application/json':
         json_string = request.get_data().decode('utf-8')
         update = types.Update.de_json(json_string)
-        bot.process_new_updates([update])
+        try:
+            bot.process_new_updates([update])
+        except Exception:
+            # Always answer 200: on a 500 Telegram re-sends the same update for hours
+            # and holds every later message (/add, button presses) behind it.
+            traceback.print_exc()
         return 'OK', 200
     return "Unauthorized", 403
 
