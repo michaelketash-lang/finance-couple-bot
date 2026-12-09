@@ -48,9 +48,10 @@ MY_CHAT_ID = os.getenv('MY_CHAT_ID')
 apihelper.proxy = {'https': 'http://proxy.server:3128'}
 # PythonAnywhere's outbound proxy sometimes answers 503 for a moment; without a
 # retry the button press is processed but the chat message never updates.
+# Outages of 3+ seconds were seen (2026-12-09), so retry for ~15 seconds.
 apihelper.RETRY_ON_ERROR = True
-apihelper.MAX_RETRIES = 4
-apihelper.RETRY_TIMEOUT = 1
+apihelper.MAX_RETRIES = 6
+apihelper.RETRY_TIMEOUT = 3
 bot = telebot.TeleBot(TELEGRAM_TOKEN, threaded=False)
 app = Flask(__name__)
 CORS(app)
